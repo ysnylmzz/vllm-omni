@@ -299,6 +299,24 @@ def test_r1_deploy_cache_is_opt_in(mode: str) -> None:
     assert stage.kv_offload_config is None
 
 
+@pytest.mark.parametrize("mode", ["realtime", "full_request"])
+@pytest.mark.parametrize("platform", ["npu", "cuda"])
+def test_r1_usp4_precision_and_text_encoder_residency(mode: str, platform: str) -> None:
+    from vllm_omni.config.stage_config import _apply_platform_overrides, load_deploy_config
+
+    path = Path(__file__).resolve().parents[4] / "vllm_omni" / "deploy" / f"taomate_r1_usp4_{mode}.yaml"
+    deploy = _apply_platform_overrides(load_deploy_config(path), platform=platform)
+    stage = deploy.stages[0]
+    assert deploy.dtype == "bfloat16"
+    assert stage.engine_extras["parallel_config"]["ulysses_degree"] == 4
+    if platform == "npu":
+        assert stage.engine_extras.get("quantization") is None
+        assert stage.diffusion_offload_config is None
+    else:
+        assert stage.engine_extras["quantization"]["transformer"]["method"] == "fp8_per_channel"
+        assert stage.diffusion_offload_config == {"mode": "layer", "components": ["text_encoder"]}
+
+
 def test_kv_offload_config_moves_the_condition_kv_cache_to_the_host() -> None:
     from vllm_omni.diffusion.models.taomate_r1.pipeline import condition_kv_host_quantization
 
