@@ -40,10 +40,32 @@ the adapter weights once per session.
   hf download TaoLiveAIGC/TaoMate-R1 --local-dir TaoMate-R1
   ```
 
-- Four 96 GB GPUs (validated on RTX PRO 6000 Blackwell). The supplied configurations run
+- Four 96 GB GPUs (validated on RTX PRO 6000 Blackwell). On CUDA the configurations run
   Ulysses 4 with the FP8 DiT (`fp8_per_channel`) replicated per rank at 480x864 and
   stream the text encoder's layers from host memory.
+- Alternatively, four Ascend 950PR NPUs (experimental, hardware validation pending).
+  Both USP4 profiles use the same `fp8_per_channel` DiT configuration as CUDA.
+  Ascend quantizes weights per output channel after loading and activations per
+  token at runtime. The excluded projections and resident text encoder use BF16.
+  The shared TaoMate-H3 streaming path uses Ascend attention and sequential decode.
+  Allow memory for the Ref2VA encoder, both adapter banks and the reference rows.
 - One session per server (`max_num_seqs: 1`).
+
+## Ascend setup
+
+In a vLLM-Ascend environment with the matching CANN runtime initialized, select four
+devices before running either serve command below.
+
+```bash
+export ASCEND_RT_VISIBLE_DEVICES=0,1,2,3
+export VLLM_WORKER_MULTIPROC_METHOD=spawn
+export PYTORCH_NPU_ALLOC_CONF=expandable_segments:True
+export HCCL_NPU_SOCKET_PORT_RANGE=auto
+```
+
+For the first hardware check, let the three-chunk warmup finish, then run the
+two-reference client below. Verify the cold-to-warm adapter switch, the final
+chunk and decodable audio and video. Record peak memory on all four ranks.
 
 ## Realtime serving
 
@@ -73,7 +95,7 @@ python examples/online_serving/streaming_video_generation/streaming_video_client
 
 Both serving modes calculate the target dimensions of all references on the
 32-pixel grid before resizing any image. The combined limit is 75,497,472 pixels
-per request, enough for nine 2048 × 4096 images. If the total exceeds this
+per request, enough for nine 2048 Ã— 4096 images. If the total exceeds this
 limit, use fewer references or lower `taomate_r1_reference_short_edge`.
 
 Each `video.chunk_metadata` message carries

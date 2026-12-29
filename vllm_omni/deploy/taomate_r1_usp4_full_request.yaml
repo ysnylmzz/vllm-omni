@@ -62,3 +62,9 @@ stages:
       ar_diffusion_kv_config:
         gpu_memory_fraction: 0.02
         warmup_cudagraph: true
+
+platforms:
+  npu:
+    stages:
+      - stage_id: 0
+        diffusion_offload_config: null

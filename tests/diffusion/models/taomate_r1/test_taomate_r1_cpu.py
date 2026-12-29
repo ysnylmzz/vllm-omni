@@ -299,6 +299,46 @@ def test_r1_deploy_cache_is_opt_in(mode: str) -> None:
     assert stage.kv_offload_config is None
 
 
+@pytest.mark.parametrize("mode", ["realtime", "full_request"])
+@pytest.mark.parametrize("platform", ["npu", "cuda"])
+def test_r1_usp4_precision_and_text_encoder_residency(mode: str, platform: str) -> None:
+    from vllm_omni.config.stage_config import _apply_platform_overrides, load_deploy_config
+
+    path = Path(__file__).resolve().parents[4] / "vllm_omni" / "deploy" / f"taomate_r1_usp4_{mode}.yaml"
+    deploy = _apply_platform_overrides(load_deploy_config(path), platform=platform)
+    stage = deploy.stages[0]
+    assert deploy.dtype == "bfloat16"
+    assert stage.engine_extras["parallel_config"]["ulysses_degree"] == 4
+    quantization = stage.engine_extras["quantization"]
+    assert quantization["transformer"]["method"] == "fp8_per_channel"
+    assert quantization["text_encoder"] is None
+    if platform == "npu":
+        assert stage.diffusion_offload_config is None
+    else:
+        assert stage.diffusion_offload_config == {"mode": "layer", "components": ["text_encoder"]}
+
+
+def test_r1_ascend_fp8_layer_selection(monkeypatch) -> None:
+    from unittest.mock import Mock
+
+    from vllm.model_executor.layers.linear import LinearBase, UnquantizedLinearMethod
+
+    from vllm_omni.config.stage_config import _apply_platform_overrides, load_deploy_config
+    from vllm_omni.platforms import current_omni_platform
+    from vllm_omni.quantization.factory import build_quant_config
+    from vllm_omni.quantization.npu_fp8_per_channel import NPUPerChannelFP8Linear
+
+    monkeypatch.setattr(current_omni_platform, "is_npu", lambda: True)
+    path = Path(__file__).resolve().parents[4] / "vllm_omni" / "deploy" / "taomate_r1_usp4_realtime.yaml"
+    stage = _apply_platform_overrides(load_deploy_config(path), platform="npu").stages[0]
+    config = build_quant_config(stage.engine_extras["quantization"])
+    assert config.resolve("text_encoder") is None
+    transformer = config.resolve("transformer")
+    layer = Mock(spec=LinearBase)
+    assert isinstance(transformer.get_quant_method(layer, "blocks.0.attn.qkv"), NPUPerChannelFP8Linear)
+    assert isinstance(transformer.get_quant_method(layer, "patch_proj"), UnquantizedLinearMethod)
+
+
 def test_kv_offload_config_moves_the_condition_kv_cache_to_the_host() -> None:
     from vllm_omni.diffusion.models.taomate_r1.pipeline import condition_kv_host_quantization
 
